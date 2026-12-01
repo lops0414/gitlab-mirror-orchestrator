@@ -200,9 +200,19 @@ def ensure_repo(project, dry=False):
 
 # ------------------------------------------------------------------- git ----
 
-def run_git(args, timeout=10800):
+# Abort transfers that stall instead of hanging forever on a dead TCP socket.
+GIT_NET = [
+    "-c", "http.lowSpeedLimit=10000",
+    "-c", "http.lowSpeedTime=60",
+    "-c", "http.postBuffer=524288000",
+    "-c", "http.version=HTTP/1.1",
+]
+
+
+def run_git(args, timeout=10800, net=False):
+    cmd = ["git", *(GIT_NET if net else []), *args]
     proc = subprocess.run(
-        ["git", *args],
+        cmd,
         capture_output=True,
         text=True,
         encoding="utf-8",
@@ -235,7 +245,7 @@ def mirror_one(path_with_namespace, dry=False):
         target = f"https://x-access-token:{PUSH_TOKEN}@github.com/{OWNER}/{name}.git"
         run_git(["-C", bare, "remote", "add", "gitlab", source])
         run_git(["-C", bare, "fetch", "--prune", "gitlab",
-                 "+refs/heads/*:refs/heads/*", "+refs/tags/*:refs/tags/*"])
+                 "+refs/heads/*:refs/heads/*", "+refs/tags/*:refs/tags/*"], net=True)
         refs = run_git(["-C", bare, "for-each-ref", "--format=%(refname)",
                         "refs/heads", "refs/tags"]).stdout.strip()
         if not refs:
@@ -243,7 +253,7 @@ def mirror_one(path_with_namespace, dry=False):
             return
         run_git(["-C", bare, "remote", "add", "github", target])
         run_git(["-C", bare, "push", "--prune", "--force", "github",
-                 "+refs/heads/*:refs/heads/*", "+refs/tags/*:refs/tags/*"])
+                 "+refs/heads/*:refs/heads/*", "+refs/tags/*:refs/tags/*"], net=True)
         branch = project.get("default_branch")
         if branch:
             status, data = gh("PATCH", f"/repos/{OWNER}/{name}", {"default_branch": branch})
@@ -305,6 +315,10 @@ def cmd_status():
 
 
 def main(argv):
+    try:
+        sys.stdout.reconfigure(line_buffering=True)
+    except Exception:
+        pass
     parser = argparse.ArgumentParser(prog="mirror.py")
     parser.add_argument("--dry-run", action="store_true")
     sub = parser.add_subparsers(dest="cmd", required=True)
