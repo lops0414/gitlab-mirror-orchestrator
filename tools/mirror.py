@@ -172,14 +172,6 @@ def repo_name(project):
 def ensure_repo(project, dry=False):
     name = repo_name(project)
     private = project.get("visibility") != "public"
-    status, existing = gh("GET", f"/repos/{OWNER}/{name}")
-    if status == 200:
-        return name
-    if status != 404:
-        fail(f"GitHub repo lookup {OWNER}/{name} failed: HTTP {status} {existing}")
-    if dry:
-        print(f"[dry] would create {OWNER}/{name} ({'private' if private else 'public'})")
-        return name
     payload = {
         "name": name,
         "private": private,
@@ -191,11 +183,28 @@ def ensure_repo(project, dry=False):
         "has_discussions": False,
         "has_pages": False,
     }
-    status, data = gh("POST", "/user/repos", payload)
-    if status not in (200, 201):
+    for attempt in range(8):
+        status, existing = gh("GET", f"/repos/{OWNER}/{name}")
+        if status == 200:
+            return name
+        if status != 404:
+            fail(f"GitHub repo lookup {OWNER}/{name} failed: HTTP {status} {existing}")
+        if dry:
+            print(f"[dry] would create {OWNER}/{name} ({'private' if private else 'public'})")
+            return name
+        status, data = gh("POST", "/user/repos", payload)
+        if status in (200, 201):
+            print(f"[create] {OWNER}/{name} ({'private' if private else 'public'})")
+            return name
+        # 403/429 from the REST API at creation time are usually GitHub's
+        # secondary ("content creation") rate limit, not a permissions error.
+        if status in (403, 429) and isinstance(data, dict) and "rate limit" in str(data).lower():
+            wait = min(30 * (attempt + 1), 180)
+            print(f"[retry] create {name}: HTTP {status} secondary rate limit, waiting {wait}s")
+            time.sleep(wait)
+            continue
         fail(f"create {OWNER}/{name} failed: HTTP {status} {data}")
-    print(f"[create] {OWNER}/{name} ({'private' if private else 'public'})")
-    return name
+    fail(f"create {OWNER}/{name}: gave up after retries")
 
 
 # ------------------------------------------------------------------- git ----
@@ -277,6 +286,18 @@ def cmd_discover():
     print("matrix=" + json.dumps({"include": include}))
 
 
+def cmd_provision():
+    failures = 0
+    for project in fetch_projects():
+        try:
+            ensure_repo(project)
+        except SystemExit as exc:
+            print(f"[fail] {project['path_with_namespace']}: {exc}")
+            failures += 1
+    if failures:
+        sys.exit(1)
+
+
 def cmd_sync_all(dry):
     failures = 0
     for project in fetch_projects():
@@ -327,6 +348,7 @@ def main(argv):
     single = sub.add_parser("sync")
     single.add_argument("project")
     sub.add_parser("sync-all")
+    sub.add_parser("provision-all")
     sub.add_parser("status")
     args = parser.parse_args(argv)
     cfg()
@@ -339,6 +361,8 @@ def main(argv):
         mirror_one(args.project, dry=args.dry_run)
     elif args.cmd == "sync-all":
         cmd_sync_all(dry=args.dry_run)
+    elif args.cmd == "provision-all":
+        cmd_provision()
     elif args.cmd == "status":
         cmd_status()
     return 0

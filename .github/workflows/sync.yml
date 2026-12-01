@@ -46,6 +46,13 @@ jobs:
             python tools/mirror.py discover >> "$GITHUB_OUTPUT"
           fi
 
+      - name: Provision GitHub repositories
+        env:
+          GITLAB_TOKEN: ${{ secrets.GITLAB_TOKEN }}
+          MIRROR_PUSH_TOKEN: ${{ secrets.MIRROR_PUSH_TOKEN }}
+          GH_OWNER: ${{ github.repository_owner }}
+        run: python tools/mirror.py provision-all
+
   mirror:
     needs: discover
     if: github.event.schedule != '0 0 1 * *'
