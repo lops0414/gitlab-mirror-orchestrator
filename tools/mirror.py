@@ -195,11 +195,12 @@ def ensure_repo(project, dry=False):
         status, data = gh("POST", "/user/repos", payload)
         if status in (200, 201):
             print(f"[create] {OWNER}/{name} ({'private' if private else 'public'})")
+            time.sleep(3)
             return name
         # 403/429 from the REST API at creation time are usually GitHub's
         # secondary ("content creation") rate limit, not a permissions error.
         if status in (403, 429) and isinstance(data, dict) and "rate limit" in str(data).lower():
-            wait = min(30 * (attempt + 1), 180)
+            wait = min(60 * (attempt + 1), 300)
             print(f"[retry] create {name}: HTTP {status} secondary rate limit, waiting {wait}s")
             time.sleep(wait)
             continue
